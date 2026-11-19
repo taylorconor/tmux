@@ -674,6 +674,7 @@ status_message_redraw(struct client *c)
 	struct format_tree	*ft;
 	const char		*msgfmt;
 	char			*expanded, *msg;
+	int			 flags;
 
 	if (c->tty.sx == 0 || c->tty.sy == 0)
 		return (0);
@@ -690,7 +691,11 @@ status_message_redraw(struct client *c)
 
 	status_message_area(c, &ax, &aw);
 
-	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
+	flags = FORMAT_STATUS;
+	if (c->flags & CLIENT_STATUSFORCE)
+		flags |= FORMAT_FORCE;
+	ft = format_create(c, NULL, FORMAT_NONE, flags);
+	format_defaults(ft, c, NULL, NULL, NULL);
 	style_apply(&gc, s->options, "message-style", ft);
 
 	/*
@@ -881,6 +886,8 @@ status_prompt_redraw(struct client *c)
 	screen_write_start(&ctx, sl->active);
 	screen_write_fast_copy(&ctx, &sl->screen, 0, 0, c->tty.sx, lines);
 
+	memset(&pdd, 0, sizeof pdd);
+	pdd.c = c;
 	pdd.ctx = &ctx;
 	pdd.area_x = ax;
 	pdd.area_width = aw;
@@ -920,7 +927,7 @@ status_prompt_key(struct client *c, key_code key, struct mouse_event *m)
 		    m->y != status_prompt_screen_line(c))
 			return (PROMPT_KEY_NOT_HANDLED);
 		status_message_area(c, &ax, &aw);
-		result = prompt_mouse(c->prompt, m->x, ax, aw, &redraw);
+		result = prompt_mouse(c->prompt, c, m->x, ax, aw, &redraw);
 	} else
 		result = prompt_key(c->prompt, key, &redraw);
 	if (redraw && c->prompt != NULL)

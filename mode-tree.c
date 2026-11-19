@@ -1063,6 +1063,7 @@ mode_tree_draw_prompt(struct mode_tree_data *mtd, struct screen_write_ctx *ctx)
 	else
 		py = sy - 1;
 
+	memset(&pdd, 0, sizeof pdd);
 	pdd.ctx = ctx;
 	pdd.cursor_x = &mtd->prompt_cx;
 	pdd.area_x = 0;
@@ -1546,8 +1547,8 @@ mode_tree_key(struct mode_tree_data *mtd, struct client *c, key_code *key,
 				else
 					py = screen_size_y(&mtd->screen) - 1;
 				if (y == py) {
-					result = prompt_mouse(prompt, x, 0, sx,
-					    &redraw);
+					result = prompt_mouse(prompt, NULL, x,
+					    0, sx, &redraw);
 				} else
 					result = PROMPT_KEY_NOT_HANDLED;
 			}

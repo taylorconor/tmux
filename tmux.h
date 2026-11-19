@@ -2358,6 +2358,7 @@ struct prompt_create_data {
 
 /* Prompt draw data. */
 struct prompt_draw_data {
+	struct client		*c;
 	struct screen_write_ctx	*ctx;
 	u_int			*cursor_x;
 
@@ -3577,8 +3578,8 @@ void	 prompt_incremental_start(struct prompt *);
 void	 prompt_set_cursor(struct prompt *, struct screen *);
 void	 prompt_draw(struct prompt *, struct prompt_draw_data *);
 enum prompt_key_result prompt_key(struct prompt *, key_code, int *);
-enum prompt_key_result prompt_mouse(struct prompt *, u_int, u_int, u_int,
-	     int *);
+enum prompt_key_result prompt_mouse(struct prompt *, struct client *, u_int,
+	     u_int, u_int, int *);
 void	 prompt_update(struct prompt *, const char *, const char *);
 int	 prompt_closed(struct prompt *);
 enum prompt_type prompt_type(const char *);

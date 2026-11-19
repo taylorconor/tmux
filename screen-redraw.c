@@ -1899,13 +1899,16 @@ redraw_set_draw_context(struct redraw_draw_ctx *dctx,
 
 /* Build a pane prompt. */
 static void
-redraw_make_pane_prompt(struct window_pane *wp, struct screen *screen)
+redraw_make_pane_prompt(struct client *c, struct window_pane *wp,
+    struct screen *screen)
 {
 	struct screen_write_ctx	 ctx;
 	struct prompt_draw_data	 pdd;
 
 	screen_init(screen, wp->sx, 1, 0);
 	screen_write_start(&ctx, screen);
+	memset(&pdd, 0, sizeof pdd);
+	pdd.c = c;
 	pdd.ctx = &ctx;
 	pdd.cursor_x = &wp->prompt_cx;
 	pdd.area_x = 0;
@@ -1959,7 +1962,7 @@ redraw_draw_pane_prompt(struct redraw_draw_ctx *dctx, struct window_pane *wp)
 #ifdef ENABLE_IMAGES
 	image_redraw_start(tty, side_left + px, cy, width, 1);
 #endif
-	redraw_make_pane_prompt(wp, &screen);
+	redraw_make_pane_prompt(c, wp, &screen);
 	tty_draw_line(tty, &screen, offset, 0, width, side_left + px, cy, NULL);
 	screen_free(&screen);
 }
@@ -2243,7 +2246,7 @@ redraw_damage_draw_pane_prompt(struct redraw_draw_ctx *dctx,
 		prompt_y = wp->sy - 1;
 	if (span->data.p.py != prompt_y)
 		return;
-	redraw_make_pane_prompt(wp, &screen);
+	redraw_make_pane_prompt(scene->c, wp, &screen);
 	if (px < screen_size_x(&screen)) {
 		width = span->width;
 		if (width > screen_size_x(&screen) - px)

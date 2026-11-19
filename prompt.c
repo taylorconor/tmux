@@ -80,12 +80,13 @@ struct prompt_layout {
 
 static char	*prompt_complete(struct prompt *, const char *, u_int);
 static void	 prompt_clear_complete(struct prompt *);
-static struct format_tree *prompt_format_tree(struct prompt *);
+static struct format_tree *prompt_format_tree(struct prompt *, struct client *,
+		     int);
 static char	*prompt_expand1(struct prompt *, struct format_tree *);
 static void	 prompt_effective_style(struct prompt *, struct style *,
 		     struct format_tree *);
-static void	 prompt_layout(struct prompt *, u_int, u_int,
-		     struct prompt_layout *, char **, struct style *);
+static void	 prompt_layout(struct prompt *, struct client *, int, u_int,
+		     u_int, struct prompt_layout *, char **, struct style *);
 static int	 prompt_replace_complete(struct prompt *, const char *);
 
 /* Get prompt flags as a string. */
@@ -415,15 +416,16 @@ prompt_draw_complete(struct prompt *pr, struct screen_write_ctx *ctx, u_int ax,
 
 /* Create the prompt format tree using the current input. */
 static struct format_tree *
-prompt_format_tree(struct prompt *pr)
+prompt_format_tree(struct prompt *pr, struct client *c, int flags)
 {
 	struct format_tree	*ft;
 	char			*tmp;
 
+	ft = format_create(c, NULL, FORMAT_NONE, flags);
 	if (cmd_find_valid_state(&pr->state))
-		ft = format_create_from_state(NULL, NULL, &pr->state);
+		format_defaults(ft, c, pr->state.s, pr->state.wl, pr->state.wp);
 	else
-		ft = format_create_defaults(NULL, NULL, NULL, NULL, NULL);
+		format_defaults(ft, c, NULL, NULL, NULL);
 	tmp = utf8_tocstr(pr->buffer);
 	format_add(ft, "prompt_input", "%s", tmp);
 	free(tmp);
@@ -478,18 +480,18 @@ prompt_effective_style(struct prompt *pr, struct style *sy,
 
 /* Work out where the editable prompt content appears. */
 static void
-prompt_layout(struct prompt *pr, u_int ax, u_int aw, struct prompt_layout *pl,
-    char **expanded, struct style *sy)
+prompt_layout(struct prompt *pr, struct client *c, int flags, u_int ax,
+    u_int aw, struct prompt_layout *pl, char **expanded, struct style *sy)
 {
-	char	*local = NULL;
-	struct format_tree *ft;
-	u_int	 pcursor, pwidth, end, width, offset, avail;
+	char			*local = NULL;
+	struct format_tree	*ft;
+	u_int			 pcursor, pwidth, end, width, offset, avail;
 
 	memset(pl, 0, sizeof *pl);
 	pl->area_x = ax;
 	pl->area_width = aw;
 
-	ft = prompt_format_tree(pr);
+	ft = prompt_format_tree(pr, c, flags);
 	if (sy != NULL)
 		prompt_effective_style(pr, sy, ft);
 	if (expanded != NULL)
@@ -644,9 +646,15 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 	struct style		 sy;
 	u_int			 i, width, pcursor;
 	char			*expanded;
+	int			 flags = 0;
 
 	prompt_set_cursor(pr, ctx->s);
-	prompt_layout(pr, ax, aw, &pl, &expanded, &sy);
+	if (pd->c != NULL && (~pr->flags & (PROMPT_ISPANE|PROMPT_ISMODE))) {
+		flags |= FORMAT_STATUS;
+		if (pd->c->flags & CLIENT_STATUSFORCE)
+			flags |= FORMAT_FORCE;
+	}
+	prompt_layout(pr, pd->c, flags, ax, aw, &pl, &expanded, &sy);
 	memcpy(&gc, &sy.gc, sizeof gc);
 	cx = pd->cursor_x;
 	*cx = pl.cursor_x;
@@ -690,7 +698,8 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 
 /* Move cursor in prompt from a mouse position. */
 enum prompt_key_result
-prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
+prompt_mouse(struct prompt *pr, struct client *c, u_int x, u_int ax, u_int aw,
+    int *redraw)
 {
 	struct utf8_data	*ud;
 	enum prompt_key_result	 result;
@@ -703,7 +712,7 @@ prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
 	if (x < ax || x >= ax + aw)
 		return (PROMPT_KEY_NOT_HANDLED);
 
-	prompt_layout(pr, ax, aw, &pl, &expanded, &sy);
+	prompt_layout(pr, c, 0, ax, aw, &pl, &expanded, &sy);
 	free(expanded);
 
 	if (pl.input_width == 0)

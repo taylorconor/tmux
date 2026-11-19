@@ -392,6 +392,7 @@ window_switch_draw_screen(struct window_mode_entry *wme)
 	}
 
 	if (data->prompt != NULL) {
+		memset(&pdd, 0, sizeof pdd);
 		pdd.ctx = &ctx;
 		pdd.cursor_x = &data->prompt_cx;
 		pdd.area_x = 0;
@@ -652,7 +653,7 @@ window_switch_key(struct window_mode_entry *wme, struct client *c,
 		    MOUSE_BUTTONS(m->b) == MOUSE_BUTTON_1 &&
 		    !MOUSE_DRAG(m->b) &&
 		    !MOUSE_RELEASE(m->b)) {
-			result = prompt_mouse(data->prompt, x, 0,
+			result = prompt_mouse(data->prompt, NULL, x, 0,
 			    screen_size_x(&data->screen), &redraw);
 			if (redraw || result == PROMPT_KEY_HANDLED) {
 				window_switch_draw_screen(wme);

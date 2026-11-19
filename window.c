@@ -2115,7 +2115,7 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 			else
 				py = wp->sy - 1;
 			if (y == py) {
-				result = prompt_mouse(prompt, x, 0, wp->sx,
+				result = prompt_mouse(prompt, c, x, 0, wp->sx,
 				    &redraw);
 			} else
 				result = PROMPT_KEY_NOT_HANDLED;
