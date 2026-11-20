@@ -7672,6 +7672,27 @@ global environment set (see the
 .Sx GLOBAL AND SESSION ENVIRONMENT
 section).
 .Pp
+The
+.Ql J
+modifier runs a shell command like
+.Ql #()
+with an optional minimum interval in seconds between runs:
+.Ql #{J/interval:command}
+or
+.Ql #{J:command} .
+If
+.Ar interval
+is omitted, one second is used; the maximum is 3600 seconds.
+Unlike
+.Ql #() ,
+a forced status redraw does not stop a running command or rerun it early;
+changing the expanded command restarts it immediately.
+For example,
+.Ql #{J/60:uptime}
+runs
+.Xr uptime 1
+at most once a minute.
+.Pp
 An
 .Ql l
 specifies that a string should be interpreted literally and not expanded.

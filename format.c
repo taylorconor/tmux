@@ -41,7 +41,8 @@
 
 struct format_expand_state;
 
-static char	*format_job_get(struct format_expand_state *, const char *);
+static char	*format_job_get(struct format_expand_state *, const char *,
+		     time_t);
 static char	*format_quote_shell_single(const char *);
 static char	*format_expand1(struct format_expand_state *, const char *);
 static int	 format_replace(struct format_expand_state *, const char *,
@@ -56,6 +57,7 @@ static void	 format_defaults_winlink(struct format_tree *,
 struct format_job {
 	struct client		*client;
 	u_int			 tag;
+	time_t			 interval;
 	const char		*cmd;
 	const char		*expanded;
 
@@ -81,6 +83,10 @@ format_job_cmp(struct format_job *fj1, struct format_job *fj2)
 	if (fj1->tag < fj2->tag)
 		return (-1);
 	if (fj1->tag > fj2->tag)
+		return (1);
+	if (fj1->interval < fj2->interval)
+		return (-1);
+	if (fj1->interval > fj2->interval)
 		return (1);
 	return (strcmp(fj1->cmd, fj2->cmd));
 }
@@ -132,6 +138,7 @@ format_job_cmp(struct format_job *fj1, struct format_job *fj2)
 #define FORMAT_ENVIRON 0x80000000ULL
 #define FORMAT_DIFFERENCE 0x100000000ULL
 #define FORMAT_CYCLE 0x200000000ULL
+#define FORMAT_JOB 0x400000000ULL
 
 /* Limit on recursion. */
 #define FORMAT_LOOP_LIMIT 100
@@ -397,14 +404,15 @@ format_job_complete(struct job *job)
 
 /* Find a job. */
 static char *
-format_job_get(struct format_expand_state *es, const char *cmd)
+format_job_get(struct format_expand_state *es, const char *cmd,
+    time_t interval)
 {
 	struct format_tree		*ft = es->ft;
 	struct format_job_tree		*jobs;
 	struct format_job		 fj0, *fj;
 	time_t				 t;
 	char				*expanded;
-	int				 force;
+	int				 force = 0;
 	struct format_expand_state	 next;
 
 	if (ft->client == NULL)
@@ -417,11 +425,13 @@ format_job_get(struct format_expand_state *es, const char *cmd)
 	}
 
 	fj0.tag = ft->tag;
+	fj0.interval = interval;
 	fj0.cmd = cmd;
 	if ((fj = RB_FIND(format_job_tree, jobs, &fj0)) == NULL) {
 		fj = xcalloc(1, sizeof *fj);
 		fj->client = ft->client;
 		fj->tag = ft->tag;
+		fj->interval = interval;
 		fj->cmd = xstrdup(cmd);
 
 		RB_INSERT(format_job_tree, jobs, fj);
@@ -436,13 +446,14 @@ format_job_get(struct format_expand_state *es, const char *cmd)
 		free((void *)fj->expanded);
 		fj->expanded = xstrdup(expanded);
 		force = 1;
-	} else
+	} else if (interval == 0)
 		force = (ft->flags & FORMAT_FORCE);
 
 	t = time(NULL);
 	if (force && fj->job != NULL)
-	       job_free(fj->job);
-	if (force || (fj->job == NULL && fj->last != t)) {
+		job_free(fj->job);
+	if (force || (fj->job == NULL && (t < fj->last ||
+	    t - fj->last >= (interval == 0 ? 1 : interval)))) {
 		fj->job = job_run(expanded, 0, NULL, NULL, NULL,
 		    server_client_get_cwd(ft->client, NULL), format_job_update,
 		    format_job_complete, NULL, fj, JOB_NOWAIT, -1, -1);
@@ -5136,7 +5147,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 
 	/*
 	 * Modifiers are a ; separated list of the forms:
-	 *	l,m,C,a,b,c,d,I,n,t,w,q,E,T,S,W,P,O,V,R,A,<,>
+	 *	l,m,C,a,b,c,d,I,n,t,w,q,E,T,S,W,P,O,V,R,A,J,<,>
 	 *	=a
 	 *	=/a
 	 *	=/a/
@@ -5155,7 +5166,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 			break;
 
 		/* Check single character modifiers with no arguments. */
-		if (strchr("labdnwETSWPOVL!<>A", cp[0]) != NULL &&
+		if (strchr("labdnwETSWPOVL!<>AJ", cp[0]) != NULL &&
 		    format_is_end(cp[1])) {
 			format_add_modifier(&list, count, cp, 1, NULL, 0);
 			cp++;
@@ -5177,7 +5188,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 		}
 
 		/* Now try single character with arguments. */
-		if (strchr("ImCLNPSOVst=pReqWcA", cp[0]) == NULL)
+		if (strchr("ImCLNPSOVst=pReqWcAJ", cp[0]) == NULL)
 			break;
 		c = cp[0];
 
@@ -6246,6 +6257,7 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 	struct format_modifier		**sub = NULL, *mexp = NULL, *fm;
 	struct format_modifier		 *bool_op_n = NULL;
 	u_int				  cycle_count = 1;
+	time_t				  job_interval = 1;
 	u_int				  i, count, nsub = 0, nrep;
 	const char			 *loop_flags = "";
 	struct format_expand_state	  next;
@@ -6314,6 +6326,16 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 				    &errstr);
 				if (errstr != NULL)
 					cycle_count = 1;
+				break;
+			case 'J':
+				modifiers |= FORMAT_JOB;
+				job_interval = 1;
+				if (fm->argc < 1)
+					break;
+				job_interval = strtonum(fm->argv[0], 1, 3600,
+				    &errstr);
+				if (errstr != NULL)
+					job_interval = 1;
 				break;
 			case 'w':
 				modifiers |= FORMAT_WIDTH;
@@ -6540,6 +6562,21 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 	if (modifiers & FORMAT_CYCLE) {
 		value = format_cycle(es, copy, cycle_count);
 		format_log(es, "cycle '%s' is: %s", copy, value);
+		goto done;
+	}
+
+	/* Is this a shell command job? */
+	if (modifiers & FORMAT_JOB) {
+		if ((ft->flags & FORMAT_NOJOBS) ||
+		    (es->flags & FORMAT_EXPAND_NOJOBS)) {
+			value = xstrdup("");
+			format_log(es, "J is disabled");
+		} else if (*copy == '\0')
+			value = xstrdup("");
+		else {
+			value = format_job_get(es, copy, job_interval);
+			format_log(es, "J result: %s", value);
+		}
 		goto done;
 	}
 
@@ -6993,7 +7030,7 @@ format_expand1(struct format_expand_state *es, const char *fmt)
 				out = xstrdup("");
 				format_log(es, "#() is disabled");
 			} else {
-				out = format_job_get(es, name);
+				out = format_job_get(es, name, 0);
 				format_log(es, "#() result: %s", out);
 			}
 			free(name);
