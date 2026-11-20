@@ -7591,6 +7591,39 @@ global environment set (see the
 .Sx GLOBAL AND SESSION ENVIRONMENT
 section).
 .Pp
+The
+.Ql J
+modifier runs a shell command like
+.Ql #() ,
+with an optional interval in seconds and flags:
+.Ql #{J:command} ,
+.Ql #{J/interval:command} ,
+.Ql #{J/flags:command}
+or
+.Ql #{J/interval/flags:command} .
+Unlike
+.Ql #() ,
+a running command is not stopped on a forced status redraw unless the expanded
+command changes.
+If
+.Ar interval
+is given, the command is not run again until at least
+.Ar interval
+seconds have passed since it finished, regardless of
+.Ic status\-interval
+or status redraws; an interval of zero runs it once until the expanded command
+changes.
+If
+.Ar flags
+is
+.Ql s ,
+the job and its output are shared between all clients.
+For example,
+.Ql #{J/60/s:uptime}
+runs
+.Xr uptime 1
+at most once a minute and shares the output between all clients.
+.Pp
 An
 .Ql l
 specifies that a string should be interpreted literally and not expanded.
