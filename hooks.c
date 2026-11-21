@@ -19,6 +19,7 @@
 
 #include <sys/types.h>
 
+#include <fnmatch.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -294,6 +295,25 @@ hooks_valid_event_name(const char *name)
 		return (1);
 	oe = options_search(name);
 	return (oe != NULL && (oe->flags & OPTIONS_TABLE_IS_HOOK));
+}
+
+/* Return if an event pattern can match any valid event. */
+int
+hooks_valid_event_pattern(const char *pattern)
+{
+	const struct options_table_entry	*oe;
+
+	if (*pattern == '\0')
+		return (0);
+	if (*pattern == '@' || *pattern == '*' || *pattern == '?' ||
+	    fnmatch(pattern, "@", 0) == 0)
+		return (1);
+	for (oe = options_table; oe->name != NULL; oe++) {
+		if ((oe->flags & OPTIONS_TABLE_IS_HOOK) &&
+		    fnmatch(pattern, oe->name, 0) == 0)
+			return (1);
+	}
+	return (0);
 }
 
 /* Add hook event sinks for all built-in hooks. */

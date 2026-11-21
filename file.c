@@ -580,8 +580,11 @@ file_write_error_callback(__unused struct bufferevent *bev, short what,
 
 	if (cf->closed)
 		file_write_finished(cf);
-	else if (cf->cb != NULL)
-		cf->cb(NULL, NULL, 0, -1, NULL, cf->data);
+	else if (cf->cb != NULL) {
+		if (cf->stream != 1)
+			error = 0;
+		cf->cb(NULL, NULL, error, -1, NULL, cf->data);
+	}
 }
 
 /* Client file write callback. */
