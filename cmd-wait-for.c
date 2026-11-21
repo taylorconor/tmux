@@ -19,6 +19,7 @@
 
 #include <sys/types.h>
 
+#include <fnmatch.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,8 +36,8 @@ const struct cmd_entry cmd_wait_for_entry = {
 	.description = "Wait for or signal named channels and events.",
 	.alias = "wait",
 
-	.args = { "EF:LSUlvw:", 1, 1, NULL },
-	.usage = "[-ELSUlv] [-F format] [-w waiter] name",
+	.args = { "EF:LSUlo:svw:", 1, -1, NULL },
+	.usage = "[-ELSUlsv] [-F filter] [-o format] [-w waiter] name ...",
 
 	.flags = 0,
 	.exec = cmd_wait_for_exec
@@ -50,8 +51,11 @@ struct wait_item {
 struct wait_event_item {
 	struct cmdq_item		*item;
 	struct events_sink		*sink;
-	char				*name;
+	char			       **names;
+	u_int				 nnames;
 	char				*filter;
+	char				*format;
+	int				 stream;
 	int				 verbose;
 	TAILQ_ENTRY(wait_event_item)	 entry;
 };
@@ -88,8 +92,7 @@ static enum cmd_retval	cmd_wait_for_lock(struct cmdq_item *, const char *,
 			    struct wait_channel *);
 static enum cmd_retval	cmd_wait_for_unlock(struct cmdq_item *, const char *,
 			    struct wait_channel *);
-static enum cmd_retval	cmd_wait_for_event(struct cmdq_item *, const char *,
-			    struct args *);
+static enum cmd_retval	cmd_wait_for_event(struct cmdq_item *, struct args *);
 static void		cmd_wait_for_event_cb(const char *,
 			    struct event_payload *, void *);
 static void		cmd_wait_for_event_free(struct wait_event_item *);
@@ -188,7 +191,12 @@ cmd_wait_for_exec(struct cmd *self, struct cmdq_item *item)
 	struct wait_channel	*wc, find = { .name = name };
 
 	if (args_has(args, 'E'))
-		return (cmd_wait_for_event(item, name, args));
+		return (cmd_wait_for_event(item, args));
+
+	if (args_count(args) != 1) {
+		cmdq_error(item, "too many arguments");
+		return (CMD_RETURN_ERROR);
+	}
 
 	wc = RB_FIND(wait_channels, &wait_channels, &find);
 	if (args_has(args, 'l'))
@@ -202,6 +210,72 @@ cmd_wait_for_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'U'))
 		return (cmd_wait_for_unlock(item, name, wc));
 	return (cmd_wait_for_wait(item, name, wc));
+}
+
+static int
+cmd_wait_for_is_pattern(const char *name)
+{
+	return (strpbrk(name, "*?[") != NULL);
+}
+
+static int
+cmd_wait_for_valid_event(const char *name)
+{
+	if (cmd_wait_for_is_pattern(name))
+		return (hooks_valid_event_pattern(name));
+	return (hooks_valid_event_name(name));
+}
+
+static int
+cmd_wait_for_event_match(struct wait_event_item *wei, const char *name)
+{
+	u_int	i;
+
+	for (i = 0; i < wei->nnames; i++) {
+		if (cmd_wait_for_is_pattern(wei->names[i])) {
+			if (fnmatch(wei->names[i], name, 0) == 0)
+				return (1);
+		} else if (strcmp(wei->names[i], name) == 0)
+			return (1);
+	}
+	return (0);
+}
+
+static int
+cmd_wait_for_event_match_waiter(struct wait_event_item *wei, const char *name)
+{
+	u_int	i;
+	int	pattern = cmd_wait_for_is_pattern(name);
+
+	for (i = 0; i < wei->nnames; i++) {
+		if (strcmp(wei->names[i], name) == 0)
+			return (1);
+		if (cmd_wait_for_is_pattern(wei->names[i]) &&
+		    fnmatch(wei->names[i], name, 0) == 0)
+			return (1);
+		if (pattern && fnmatch(name, wei->names[i], 0) == 0)
+			return (1);
+	}
+	return (0);
+}
+
+static struct format_tree *
+cmd_wait_for_event_formats(struct wait_event_item *wei,
+    struct event_payload *ep)
+{
+	struct format_tree	*ft;
+	struct cmd_find_state	 fs;
+	struct client		*c;
+
+	c = event_payload_get_client(ep, "client");
+	cmd_find_clear_state(&fs, 0);
+	event_payload_get_target(ep, &fs);
+
+	ft = format_create(cmdq_get_client(wei->item), wei->item, FORMAT_NONE,
+	    FORMAT_NOJOBS);
+	format_defaults(ft, c, fs.s, fs.wl, fs.wp);
+	event_payload_add_formats(ep, ft, NULL);
+	return (ft);
 }
 
 static void
@@ -224,29 +298,45 @@ cmd_wait_for_event_print(struct wait_event_item *wei, struct event_payload *ep)
 }
 
 static void
-cmd_wait_for_event_cb(__unused const char *name, struct event_payload *ep,
+cmd_wait_for_event_cb(const char *name, struct event_payload *ep,
     void *item_data)
 {
 	struct wait_event_item	*wei = item_data;
-	struct format_tree	*ft;
+	struct format_tree	*ft = NULL;
 	char			*expanded;
 	int			 flag;
+
+	if (wei->nnames > 1 && !cmd_wait_for_event_match(wei, name))
+		return;
 
 	if (wei->verbose)
 		cmd_wait_for_event_print(wei, ep);
 
+	if (wei->filter != NULL || wei->format != NULL)
+		ft = cmd_wait_for_event_formats(wei, ep);
+
 	if (wei->filter != NULL) {
-		ft = format_create(cmdq_get_client(wei->item), wei->item,
-		    FORMAT_NONE, FORMAT_NOJOBS);
-		event_payload_add_formats(ep, ft, NULL);
 		expanded = format_expand(ft, wei->filter);
 		flag = format_true(expanded);
 		free(expanded);
+		if (!flag) {
+			format_free(ft);
+			return;
+		}
+	}
+
+	if (wei->format != NULL) {
+		expanded = format_expand(ft, wei->format);
+		cmdq_print(wei->item, "%s", expanded);
+		free(expanded);
+	} else if (wei->stream && !wei->verbose)
+		cmdq_print(wei->item, "%s", name);
+
+	if (ft != NULL)
 		format_free(ft);
 
-		if (!flag)
-			return;
-	}
+	if (wei->stream)
+		return;
 
 	TAILQ_REMOVE(&wait_event_items, wei, entry);
 	cmdq_continue(wei->item);
@@ -256,26 +346,48 @@ cmd_wait_for_event_cb(__unused const char *name, struct event_payload *ep,
 static void
 cmd_wait_for_event_free(struct wait_event_item *wei)
 {
+	u_int	i;
+
 	events_remove_sink(wei->sink);
-	free(wei->name);
+	for (i = 0; i < wei->nnames; i++)
+		free(wei->names[i]);
+	free(wei->names);
 	free(wei->filter);
+	free(wei->format);
 	free(wei);
 }
 
 static enum cmd_retval
-cmd_wait_for_event(struct cmdq_item *item, const char *name, struct args *args)
+cmd_wait_for_event(struct cmdq_item *item, struct args *args)
 {
 	struct wait_event_item	*wei;
-	const char		*filter = args_get(args, 'F');
+	const char		*name, *filter = args_get(args, 'F');
+	const char		*format = args_get(args, 'o');
+	u_int			 i, nnames = args_count(args);
 
-	if (!hooks_valid_event_name(name)) {
-		cmdq_error(item, "invalid event: %s", name);
-		return (CMD_RETURN_ERROR);
+	for (i = 0; i < nnames; i++) {
+		name = args_string(args, i);
+		if (!cmd_wait_for_valid_event(name)) {
+			cmdq_error(item, "invalid event: %s", name);
+			return (CMD_RETURN_ERROR);
+		}
 	}
-	if (args_has(args, 'l'))
+	if (args_has(args, 'l')) {
+		if (nnames != 1) {
+			cmdq_error(item, "too many arguments");
+			return (CMD_RETURN_ERROR);
+		}
+		name = args_string(args, 0);
 		return (cmd_wait_for_event_list(item, name));
-	if (args_has(args, 'w'))
+	}
+	if (args_has(args, 'w')) {
+		if (nnames != 1) {
+			cmdq_error(item, "too many arguments");
+			return (CMD_RETURN_ERROR);
+		}
+		name = args_string(args, 0);
 		return (cmd_wait_for_event_wake(item, name, args));
+	}
 
 	if (cmdq_get_client(item) == NULL) {
 		cmdq_error(item, "not able to wait");
@@ -284,10 +396,23 @@ cmd_wait_for_event(struct cmdq_item *item, const char *name, struct args *args)
 
 	wei = xcalloc(1, sizeof *wei);
 	wei->item = item;
-	wei->name = xstrdup(name);
+	wei->names = xcalloc(nnames, sizeof *wei->names);
+	wei->nnames = nnames;
+	for (i = 0; i < nnames; i++)
+		wei->names[i] = xstrdup(args_string(args, i));
 	wei->filter = (filter != NULL ? xstrdup(filter) : NULL);
+	wei->format = (format != NULL ? xstrdup(format) : NULL);
+	wei->stream = args_has(args, 's');
 	wei->verbose = args_has(args, 'v');
-	wei->sink = events_add_sink(name, cmd_wait_for_event_cb, wei);
+	if (nnames > 1)
+		wei->sink = events_add_sink(NULL, cmd_wait_for_event_cb, wei);
+	else if (cmd_wait_for_is_pattern(wei->names[0])) {
+		wei->sink = events_add_sink_pattern(wei->names[0],
+		    cmd_wait_for_event_cb, wei);
+	} else {
+		wei->sink = events_add_sink(wei->names[0],
+		    cmd_wait_for_event_cb, wei);
+	}
 	TAILQ_INSERT_TAIL(&wait_event_items, wei, entry);
 
 	return (CMD_RETURN_WAIT);
@@ -299,7 +424,7 @@ cmd_wait_for_event_list(struct cmdq_item *item, const char *name)
 	struct wait_event_item	*wei;
 
 	TAILQ_FOREACH(wei, &wait_event_items, entry) {
-		if (strcmp(wei->name, name) == 0)
+		if (cmd_wait_for_event_match_waiter(wei, name))
 			cmdq_print(item, "%s", cmd_wait_for_client_name(wei));
 	}
 
@@ -314,7 +439,7 @@ cmd_wait_for_event_wake(struct cmdq_item *item, const char *name,
 	const char		*client_name = args_get(args, 'w');
 
 	TAILQ_FOREACH_SAFE(wei, &wait_event_items, entry, wei1) {
-		if (strcmp(wei->name, name) != 0)
+		if (!cmd_wait_for_event_match_waiter(wei, name))
 			continue;
 		if (strcmp(cmd_wait_for_client_name(wei), client_name) != 0)
 			continue;

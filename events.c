@@ -18,6 +18,7 @@
 
 #include <sys/types.h>
 
+#include <fnmatch.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,6 +27,7 @@
 /* Event sink. */
 struct events_sink {
 	char				*name;
+	int				 pattern;
 	events_cb			 cb;
 	void				*data;
 	int				 dead;
@@ -61,20 +63,47 @@ events_free_dead(void)
 	}
 }
 
-/* Add an event sink. */
-struct events_sink *
-events_add_sink(const char *name, events_cb cb, void *data)
+/* Create an event sink. */
+static struct events_sink *
+events_create_sink(const char *name, int pattern, events_cb cb, void *data)
 {
 	struct events_sink	*es;
 
 	es = xcalloc(1, sizeof *es);
-	es->name = xstrdup(name);
+	if (name != NULL)
+		es->name = xstrdup(name);
+	es->pattern = pattern;
 	es->cb = cb;
 	es->data = data;
 	es->generation = ++events_generation;
 
 	TAILQ_INSERT_TAIL(&events_sinks, es, entry);
 	return (es);
+}
+
+/* Add an event sink. */
+struct events_sink *
+events_add_sink(const char *name, events_cb cb, void *data)
+{
+	return (events_create_sink(name, 0, cb, data));
+}
+
+/* Add a pattern event sink. */
+struct events_sink *
+events_add_sink_pattern(const char *pattern, events_cb cb, void *data)
+{
+	return (events_create_sink(pattern, 1, cb, data));
+}
+
+/* Check if an event name matches a sink. */
+static int
+events_match_sink(struct events_sink *es, const char *name)
+{
+	if (es->name == NULL)
+		return (1);
+	if (es->pattern)
+		return (fnmatch(es->name, name, 0) == 0);
+	return (strcmp(es->name, name) == 0);
 }
 
 /* Remove an event sink. */
@@ -105,7 +134,7 @@ events_fire(const char *name, struct event_payload *ep)
 	TAILQ_FOREACH(es, &events_sinks, entry) {
 		if (es->dead || es->generation > generation)
 			continue;
-		if (strcmp(es->name, name) == 0)
+		if (events_match_sink(es, name))
 			es->cb(name, ep, es->data);
 	}
 	if (--events_dispatching == 0)
