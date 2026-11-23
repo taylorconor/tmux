@@ -25,6 +25,9 @@
 
 #include "tmux.h"
 
+#define OSDEP_CMDLINE_CHUNK	256
+#define OSDEP_CMDLINE_MAX	8192
+
 char *
 osdep_get_name(int fd, __unused char *tty)
 {
@@ -57,6 +60,69 @@ osdep_get_name(int fd, __unused char *tty)
 
 	fclose(f);
 	return (buf);
+}
+
+char *
+osdep_get_cmdline(int fd, __unused char *tty)
+{
+	FILE	*f;
+	char	*path, *buf = NULL;
+	size_t	 len = 0, size = 0, n, i;
+	pid_t	 pgrp;
+	int	 err;
+
+	if ((pgrp = osdep_get_pid(fd, NULL)) == -1)
+		return (NULL);
+
+	xasprintf(&path, "/proc/%lld/cmdline", (long long) pgrp);
+	if ((f = fopen(path, "r")) == NULL) {
+		free(path);
+		return (NULL);
+	}
+	free(path);
+
+	while (len < OSDEP_CMDLINE_MAX) {
+		if (size - len <= 1) {
+			size += OSDEP_CMDLINE_CHUNK;
+			if (size > OSDEP_CMDLINE_MAX + 1)
+				size = OSDEP_CMDLINE_MAX + 1;
+			buf = xreallocarray(buf, size, sizeof *buf);
+		}
+		n = fread(buf + len, 1, size - len - 1, f);
+		if (n == 0)
+			break;
+		len += n;
+	}
+	err = ferror(f);
+	fclose(f);
+	if (err) {
+		free(buf);
+		return (NULL);
+	}
+
+	while (len > 0 && buf[len - 1] == '\0')
+		len--;
+	if (len == 0) {
+		free(buf);
+		return (NULL);
+	}
+
+	for (i = 0; i < len; i++) {
+		if (buf[i] == '\0')
+			buf[i] = ' ';
+	}
+	buf[len] = '\0';
+	return (buf);
+}
+
+pid_t
+osdep_get_pid(int fd, __unused char *tty)
+{
+	pid_t	pgrp;
+
+	if (fd == -1 || (pgrp = tcgetpgrp(fd)) <= 0)
+		return (-1);
+	return (pgrp);
 }
 
 char *
