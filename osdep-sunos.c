@@ -64,6 +64,28 @@ osdep_get_name(__unused int fd, char *tty)
 }
 
 char *
+osdep_get_cmdline(__unused int fd, __unused char *tty)
+{
+	return (NULL);
+}
+
+pid_t
+osdep_get_pid(__unused int fd, char *tty)
+{
+	int	f;
+	pid_t	pgrp;
+
+	if ((f = open(tty, O_RDONLY|O_NOCTTY)) < 0)
+		return (-1);
+	if (ioctl(f, TIOCGPGRP, &pgrp) != 0) {
+		close(f);
+		return (-1);
+	}
+	close(f);
+	return (pgrp > 0 ? pgrp : -1);
+}
+
+char *
 osdep_get_cwd(int fd)
 {
 	static char	 target[MAXPATHLEN + 1];

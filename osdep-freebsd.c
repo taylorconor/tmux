@@ -34,6 +34,8 @@
 
 struct kinfo_proc	*cmp_procs(struct kinfo_proc *, struct kinfo_proc *);
 char			*osdep_get_name(int, char *);
+char			*osdep_get_cmdline(int, char *);
+pid_t			 osdep_get_pid(int, char *);
 char			*osdep_get_cwd(int);
 struct event_base	*osdep_event_init(void);
 
@@ -131,6 +133,22 @@ retry:
 error:
 	free(buf);
 	return (NULL);
+}
+
+char *
+osdep_get_cmdline(__unused int fd, __unused char *tty)
+{
+	return (NULL);
+}
+
+pid_t
+osdep_get_pid(int fd, __unused char *tty)
+{
+	pid_t	pgrp;
+
+	if (fd == -1 || (pgrp = tcgetpgrp(fd)) <= 0)
+		return (-1);
+	return (pgrp);
 }
 
 static char *

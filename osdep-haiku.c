@@ -40,6 +40,22 @@ osdep_get_name(int fd, __unused char *tty)
 }
 
 char *
+osdep_get_cmdline(__unused int fd, __unused char *tty)
+{
+	return (NULL);
+}
+
+pid_t
+osdep_get_pid(int fd, __unused char *tty)
+{
+	pid_t	pgrp;
+
+	if (fd == -1 || (pgrp = tcgetpgrp(fd)) <= 0)
+		return (-1);
+	return (pgrp);
+}
+
+char *
 osdep_get_cwd(__unused int fd)
 {
 	return (NULL);
