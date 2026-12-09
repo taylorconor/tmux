@@ -60,6 +60,45 @@ osdep_get_name(int fd, __unused char *tty)
 }
 
 char *
+osdep_get_cmdline(int fd, __unused char *tty)
+{
+	FILE	*f;
+	char	*path, *buf;
+	size_t	 len;
+	int	 ch;
+	pid_t	 pgrp;
+
+	if ((pgrp = tcgetpgrp(fd)) == -1)
+		return (NULL);
+
+	xasprintf(&path, "/proc/%lld/cmdline", (long long) pgrp);
+	if ((f = fopen(path, "r")) == NULL) {
+		free(path);
+		return (NULL);
+	}
+	free(path);
+
+	len = 0;
+	buf = NULL;
+	while ((ch = fgetc(f)) != EOF) {
+		if (ch == '\0')
+			ch = ' ';
+		buf = xrealloc(buf, len + 2);
+		buf[len++] = ch;
+	}
+	fclose(f);
+
+	while (len > 0 && buf[len - 1] == ' ')
+		len--;
+	if (len == 0) {
+		free(buf);
+		return (NULL);
+	}
+	buf[len] = '\0';
+	return (buf);
+}
+
+char *
 osdep_get_cwd(int fd)
 {
 	static char	 target[MAXPATHLEN + 1];

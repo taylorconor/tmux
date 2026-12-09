@@ -32,6 +32,7 @@
 #include "compat.h"
 
 char			*osdep_get_name(int, char *);
+char			*osdep_get_cmdline(int, char *);
 char			*osdep_get_cwd(int);
 struct event_base	*osdep_event_init(void);
 
@@ -67,6 +68,12 @@ osdep_get_name(int fd, __unused char *tty)
 
 	return (strdup(kp.kp_proc.p_comm));
 #endif
+}
+
+char *
+osdep_get_cmdline(__unused int fd, __unused char *tty)
+{
+	return (NULL);
 }
 
 char *

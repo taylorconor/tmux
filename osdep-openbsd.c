@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -39,7 +40,9 @@
 	((p)->p_stat == SSTOP || (p)->p_stat == SDEAD)
 
 static struct kinfo_proc *cmp_procs(struct kinfo_proc *, struct kinfo_proc *);
+static int		  osdep_get_best_proc(int, char *, struct kinfo_proc *);
 char			 *osdep_get_name(int, char *);
+char			 *osdep_get_cmdline(int, char *);
 char			 *osdep_get_cwd(int);
 struct event_base	 *osdep_event_init(void);
 
@@ -81,8 +84,8 @@ cmp_procs(struct kinfo_proc *p1, struct kinfo_proc *p2)
 	return (p2);
 }
 
-char *
-osdep_get_name(int fd, char *tty)
+static int
+osdep_get_best_proc(int fd, char *tty, struct kinfo_proc *out)
 {
 	int		 mib[6] = { CTL_KERN, KERN_PROC, KERN_PROC_PGRP, 0,
 				    sizeof(struct kinfo_proc), 0 };
@@ -90,14 +93,13 @@ osdep_get_name(int fd, char *tty)
 	size_t		 len;
 	struct kinfo_proc *buf, *newbuf, *bestp;
 	u_int		 i;
-	char		*name;
 
 	buf = NULL;
 
 	if (stat(tty, &sb) == -1)
-		return (NULL);
+		return (-1);
 	if ((mib[3] = tcgetpgrp(fd)) == -1)
-		return (NULL);
+		return (-1);
 
 retry:
 	if (sysctl(mib, nitems(mib), NULL, &len, NULL, 0) == -1)
@@ -125,15 +127,80 @@ retry:
 			bestp = cmp_procs(&buf[i], bestp);
 	}
 
-	name = NULL;
-	if (bestp != NULL)
-		name = strdup(bestp->p_comm);
+	if (bestp == NULL)
+		goto error;
 
+	memcpy(out, bestp, sizeof *out);
 	free(buf);
-	return (name);
+	return (0);
 
 error:
 	free(buf);
+	return (-1);
+}
+
+char *
+osdep_get_name(int fd, char *tty)
+{
+	struct kinfo_proc	kp;
+
+	if (osdep_get_best_proc(fd, tty, &kp) != 0)
+		return (NULL);
+	return (strdup(kp.p_comm));
+}
+
+char *
+osdep_get_cmdline(int fd, char *tty)
+{
+	struct kinfo_proc	  kp;
+	int			  mib[4] = { CTL_KERN, KERN_PROC_ARGS, 0,
+				      KERN_PROC_ARGV };
+	char			**argv = NULL, **newargv, *out = NULL, *newout;
+	size_t			  size = 1024, len, outlen = 0;
+	u_int			  i;
+
+	if (osdep_get_best_proc(fd, tty, &kp) != 0)
+		return (NULL);
+	mib[2] = kp.p_pid;
+
+	for (;;) {
+		if ((newargv = realloc(argv, size)) == NULL)
+			goto error;
+		argv = newargv;
+		len = size;
+		if (sysctl(mib, nitems(mib), argv, &len, NULL, 0) == 0)
+			break;
+		if (errno != ENOMEM || size >= ARG_MAX)
+			goto error;
+		size *= 2;
+		if (size > ARG_MAX)
+			size = ARG_MAX;
+	}
+
+	if (len < sizeof *argv || argv[0] == NULL)
+		goto error;
+
+	for (i = 0; argv[i] != NULL; i++) {
+		outlen += strlen(argv[i]) + 1;
+		if ((newout = realloc(out, outlen)) == NULL)
+			goto error;
+		out = newout;
+		if (i == 0)
+			*out = '\0';
+		else
+			strlcat(out, " ", outlen);
+		strlcat(out, argv[i], outlen);
+	}
+	free(argv);
+	if (out == NULL || *out == '\0') {
+		free(out);
+		return (NULL);
+	}
+	return (out);
+
+error:
+	free(out);
+	free(argv);
 	return (NULL);
 }
 
