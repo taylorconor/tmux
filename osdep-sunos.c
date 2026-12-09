@@ -64,6 +64,12 @@ osdep_get_name(__unused int fd, char *tty)
 }
 
 char *
+osdep_get_cmdline(__unused int fd, __unused char *tty)
+{
+	return (NULL);
+}
+
+char *
 osdep_get_cwd(int fd)
 {
 	static char	 target[MAXPATHLEN + 1];

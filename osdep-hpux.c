@@ -27,6 +27,12 @@ osdep_get_name(__unused int fd, __unused char *tty)
 }
 
 char *
+osdep_get_cmdline(__unused int fd, __unused char *tty)
+{
+	return (NULL);
+}
+
+char *
 osdep_get_cwd(__unused int fd)
 {
 	return (NULL);

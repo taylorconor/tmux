@@ -959,6 +959,24 @@ format_cb_start_path(struct format_tree *ft)
 	return (xstrdup(wp->cwd));
 }
 
+/* Callback for pane_current_cmdline. */
+static void *
+format_cb_current_cmdline(struct format_tree *ft)
+{
+	struct window_pane	*wp = ft->wp;
+	char			*cmd, *value;
+
+	if (wp == NULL || wp->fd == -1)
+		return (NULL);
+
+	cmd = osdep_get_cmdline(wp->fd, wp->tty);
+	if (cmd == NULL)
+		return (NULL);
+	value = clean_name(cmd, 1);
+	free(cmd);
+	return (value);
+}
+
 /* Callback for pane_current_command. */
 static void *
 format_cb_current_command(struct format_tree *ft)
@@ -4020,6 +4038,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_command_status", FORMAT_TABLE_STRING,
 	  format_cb_pane_command_status
+	},
+	{ "pane_current_cmdline", FORMAT_TABLE_STRING,
+	  format_cb_current_cmdline
 	},
 	{ "pane_current_command", FORMAT_TABLE_STRING,
 	  format_cb_current_command

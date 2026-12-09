@@ -114,6 +114,7 @@ pane_command_line
 pane_command_running
 pane_command_start_time
 pane_command_status
+pane_current_cmdline
 pane_current_command
 pane_current_path
 pane_dead
